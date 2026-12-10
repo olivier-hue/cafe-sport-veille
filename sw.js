@@ -1,4 +1,4 @@
-const CACHE = 'cdsb-v4';
+const CACHE = 'cdsb-v5';
 
 self.addEventListener('install', e => {
   e.waitUntil(
