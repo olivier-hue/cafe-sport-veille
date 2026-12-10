@@ -43,6 +43,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sa
 input[type="url"], input[type="text"], select {
   width: 100%; height: 36px; padding: 0 10px; font-size: 14px; font-family: inherit; background: var(--bg); color: var(--text); border: 0.5px solid var(--border2); border-radius: var(--radius); outline: none; appearance: none; -webkit-appearance: none;
 }
+textarea {
+  width: 100%; min-height: 160px; padding: 8px 10px; font-size: 14px; line-height: 1.45; font-family: inherit; background: var(--bg); color: var(--text); border: 0.5px solid var(--border2); border-radius: var(--radius); outline: none; resize: vertical;
+}
+textarea:focus { box-shadow: 0 0 0 2px var(--info-border); border-color: var(--info-border); }
+.field-help { font-size: 11px; color: var(--text2); margin-top: 4px; }
 input:focus, select:focus { box-shadow: 0 0 0 2px var(--info-border); border-color: var(--info-border); }
 select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; padding-right: 28px; }
 .url-wrap { position: relative; }
@@ -129,6 +134,11 @@ hr { border: none; border-top: 0.5px solid var(--border); margin: 1.25rem 0; }
   <div class="field">
     <div class="lbl">Titre de l'article</div>
     <input type="text" id="titre" placeholder="Saisir le titre (ex: post LinkedIn)..." autocomplete="off" />
+  </div>
+  <div class="field" id="grp-description" style="display:none;">
+    <div class="lbl">Description de l'offre (facultatif)</div>
+    <textarea id="description" placeholder="Coller la description complète : missions, profil recherché, conditions…"></textarea>
+    <div class="field-help">Affichée sur app.lecafedusportbiz.fr une fois l'offre déverrouillée, et transmise à Google Jobs.</div>
   </div>
   <div class="field" style="display: none;">
     <div class="lbl">URL de l'Image</div>
@@ -318,7 +328,7 @@ async function sbDelete(id) {
 async function sbCheckDuplicate(url) {
   const r = await fetch(
     SB_URL + '/rest/v1/articles?url=eq.' + encodeURIComponent(url) +
-    '&select=id,url,title,categorie,indicateur,langue,image_url,is_published',
+    '&select=*',
     { headers: HEADERS }
   );
   if (!r.ok) throw new Error(await r.text());
@@ -474,6 +484,8 @@ let entries = [];
 let selEmoji = '', selContract = '', selCountry = '';
 /** @type {{ id: string, is_published?: boolean } | null} */
 let pendingDup = null;
+/** Description déjà en base pour l'article en cours d'édition (permet de l'effacer). */
+let loadedDescription = '';
 const syncBadge = document.getElementById('sync-badge');
 const dupBanner = document.getElementById('dup-banner');
 const addBtnLabel = document.getElementById('add-btn-label');
@@ -555,6 +567,7 @@ function syncColC() {
   document.getElementById('lbl-c').textContent = emploi ? 'Pays (col. C)' : 'Langue (col. C)';
   document.getElementById('langue').style.display = emploi ? 'none' : '';
   document.getElementById('grp-country').style.display = emploi ? 'flex' : 'none';
+  document.getElementById('grp-description').style.display = emploi ? '' : 'none';
   document.getElementById('btn-intl').classList.toggle('ac', document.getElementById('categorie').value === 'International');
 }
 function valueColC() { return isEmploi() ? selCountry : document.getElementById('langue').value; }
@@ -589,6 +602,8 @@ function resetForm() {
   document.getElementById('titre').value = '';
   document.getElementById('image_url').value = '';
   document.getElementById('langue').value = '';
+  document.getElementById('description').value = '';
+  loadedDescription = '';
   catSel.value = '';
   setEmoji(''); setContract(''); setCountry(''); syncColC();
   addBtn.disabled = true;
@@ -597,13 +612,20 @@ function resetForm() {
 }
 
 function buildPayload() {
-  return {
+  const payload = {
     title: document.getElementById('titre').value.trim() || null,
     image_url: document.getElementById('image_url').value.trim() || null,
     langue: valueColC(),
     indicateur: [selEmoji, selContract].filter(Boolean).join(' '),
     categorie: document.getElementById('categorie').value,
   };
+  // Description : seulement pour les offres d'emploi, et seulement si saisie
+  // (ou effacée sur un article qui en avait une).
+  const description = document.getElementById('description').value.trim();
+  if (isEmploi() && (description || loadedDescription)) {
+    payload.description = description || null;
+  }
+  return payload;
 }
 
 function parseIndicateur(raw) {
@@ -621,6 +643,8 @@ function fillFormFromArticle(article) {
   urlInput.value = article.url || '';
   document.getElementById('titre').value = article.title || '';
   document.getElementById('image_url').value = article.image_url || '';
+  loadedDescription = article.description || '';
+  document.getElementById('description').value = loadedDescription;
   if (article.categorie) catSel.value = article.categorie;
   syncColC();
   if (isEmploi()) {
@@ -662,6 +686,10 @@ async function handleUrlChange() {
         document.getElementById('titre').value = existing.title;
       }
       if (existing.categorie) catSel.value = existing.categorie;
+      if (existing.description && !document.getElementById('description').value) {
+        loadedDescription = existing.description;
+        document.getElementById('description').value = existing.description;
+      }
       if (existing.langue) {
         if (isEmploi()) setCountry(existing.langue);
         else document.getElementById('langue').value = existing.langue;
