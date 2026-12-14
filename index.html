@@ -464,6 +464,21 @@ function normalizeQuotes(str) {
     .replace(/[\s\u00A0\u202F]*»/g, '"');
 }
 
+// Au collage dans Google Sheets, une cellule qui commence par " est lue comme
+// un champ entre guillemets : Sheets les supprime. On échappe donc tout champ
+// contenant " (entouré de " et guillemets internes doublés).
+// Échappe un texte inséré dans du HTML (attribut title notamment) :
+// sans ça, un titre commençant par " ferme l'attribut et s'affiche vide.
+function escapeAttr(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function tsvField(str) {
+  return str.includes('"') ? '"' + str.replace(/"/g, '""') + '"' : str;
+}
+
 function cleanUrl(url) {
   try {
     const u = new URL(url);
@@ -910,8 +925,8 @@ function renderList() {
       (ctr ? '<span class="badge ctr">' + ctr + '</span>' : '') +
       (e.categorie ? '<span class="badge cat">' + e.categorie + '</span>' : '') +
       '</div>' +
-      '<span class="entry-url" title="' + (e.title || e.url) + '">' + domain + '</span>' +
-      '<a href="' + e.url + '" target="_blank" rel="noopener" class="entry-link" aria-label="Ouvrir" title="Ouvrir">' +
+      '<span class="entry-url" title="' + escapeAttr(e.title || e.url) + '">' + escapeAttr(domain) + '</span>' +
+      '<a href="' + escapeAttr(e.url) + '" target="_blank" rel="noopener" class="entry-link" aria-label="Ouvrir" title="Ouvrir">' +
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>' +
       '</a>' +
       '<button type="button" class="edit-btn" data-id="' + e.id + '" aria-label="Éditer" title="Éditer">' +
@@ -935,7 +950,7 @@ function renderList() {
 
 document.getElementById('copy-btn').addEventListener('click', () => {
   const tsv = entries.map(e =>
-    (e.title ? normalizeQuotes(e.title).replace(/\t|\n/g, ' ') : '') + '\t' +
+    tsvField(e.title ? normalizeQuotes(e.title).replace(/\t|\n/g, ' ') : '') + '\t' +
     (e.langue || '') + '\t' +
     (e.indicateur || '') + '\t' +
     e.url + '\t' +
