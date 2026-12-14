@@ -352,7 +352,7 @@ async function fetchOgData(url) {
     const res = await fetch('https://api.microlink.io/?url=' + encodeURIComponent(url));
     const json = await res.json();
     if (json.status === 'success' && json.data) {
-      if (json.data.title && !titreInput.value) titreInput.value = json.data.title;
+      if (json.data.title && !titreInput.value) titreInput.value = normalizeQuotes(json.data.title);
       if (json.data.image?.url && !imgInput.value) imgInput.value = json.data.image.url;
     }
   } catch (e) {
@@ -454,6 +454,14 @@ function suggestFromUrl(rawUrl) {
     }
     return { cat:'', lang, ind, contract, country, confidence:'none' };
   } catch { return { cat:'', lang:'', ind:'', contract:'', country:'', confidence:'none' }; }
+}
+
+// Guillemets français « … » → guillemets droits "…" (espaces, insécables et fines comprises).
+function normalizeQuotes(str) {
+  if (!str) return str;
+  return str
+    .replace(/«[\s\u00A0\u202F]*/g, '"')
+    .replace(/[\s\u00A0\u202F]*»/g, '"');
 }
 
 function cleanUrl(url) {
@@ -617,7 +625,7 @@ function resetForm() {
 
 function buildPayload() {
   const payload = {
-    title: document.getElementById('titre').value.trim() || null,
+    title: normalizeQuotes(document.getElementById('titre').value.trim()) || null,
     image_url: document.getElementById('image_url').value.trim() || null,
     langue: valueColC(),
     indicateur: [selEmoji, selContract].filter(Boolean).join(' '),
@@ -645,7 +653,7 @@ function parseIndicateur(raw) {
 
 function fillFormFromArticle(article) {
   urlInput.value = article.url || '';
-  document.getElementById('titre').value = article.title || '';
+  document.getElementById('titre').value = normalizeQuotes(article.title || '');
   document.getElementById('image_url').value = article.image_url || '';
   loadedDescription = article.description || '';
   document.getElementById('description').value = loadedDescription;
@@ -687,7 +695,7 @@ async function handleUrlChange() {
       hint.className = 'hint danger';
       showDupBanner(existing);
       if (existing.title && !document.getElementById('titre').value) {
-        document.getElementById('titre').value = existing.title;
+        document.getElementById('titre').value = normalizeQuotes(existing.title);
       }
       if (existing.categorie) catSel.value = existing.categorie;
       if (existing.description && !document.getElementById('description').value) {
@@ -714,6 +722,11 @@ const pdfBtn = document.getElementById('pdf-btn');
 const pdfInput = document.getElementById('pdf-input');
 const pdfStatus = document.getElementById('pdf-status');
 const pdfBtnLabel = document.getElementById('pdf-btn-label');
+document.getElementById('titre').addEventListener('blur', (ev) => {
+  const v = normalizeQuotes(ev.target.value);
+  if (v !== ev.target.value) ev.target.value = v;
+});
+
 function setPdfStatus(msg, state) {
   pdfStatus.textContent = msg || '';
   pdfStatus.className = 'pdf-status' + (state ? ' ' + state : '');
@@ -922,7 +935,7 @@ function renderList() {
 
 document.getElementById('copy-btn').addEventListener('click', () => {
   const tsv = entries.map(e =>
-    (e.title ? e.title.replace(/\t|\n/g, ' ') : '') + '\t' +
+    (e.title ? normalizeQuotes(e.title).replace(/\t|\n/g, ' ') : '') + '\t' +
     (e.langue || '') + '\t' +
     (e.indicateur || '') + '\t' +
     e.url + '\t' +
