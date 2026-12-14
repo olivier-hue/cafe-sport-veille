@@ -464,6 +464,13 @@ function normalizeQuotes(str) {
     .replace(/[\s\u00A0\u202F]*»/g, '"');
 }
 
+// Au collage dans Google Sheets, une cellule qui commence par " est lue comme
+// un champ entre guillemets : Sheets les supprime. On échappe donc tout champ
+// contenant " (entouré de " et guillemets internes doublés).
+function tsvField(str) {
+  return str.includes('"') ? '"' + str.replace(/"/g, '""') + '"' : str;
+}
+
 function cleanUrl(url) {
   try {
     const u = new URL(url);
@@ -935,7 +942,7 @@ function renderList() {
 
 document.getElementById('copy-btn').addEventListener('click', () => {
   const tsv = entries.map(e =>
-    (e.title ? normalizeQuotes(e.title).replace(/\t|\n/g, ' ') : '') + '\t' +
+    tsvField(e.title ? normalizeQuotes(e.title).replace(/\t|\n/g, ' ') : '') + '\t' +
     (e.langue || '') + '\t' +
     (e.indicateur || '') + '\t' +
     e.url + '\t' +
