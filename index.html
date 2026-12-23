@@ -106,6 +106,10 @@ hr { border: none; border-top: 0.5px solid var(--border); margin: 1.25rem 0; }
 .empty-state { text-align: center; padding: 1.5rem 0; color: var(--text3); font-size: 13px; }
 .skeleton { background: var(--bg2); border-radius: var(--radius); height: 44px; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+.login { max-width: 360px; }
+.login[hidden], .card[hidden] { display: none; }
+.login input[type="email"], .login input[type="password"] { width: 100%; height: 36px; padding: 0 10px; font-size: 16px; font-family: inherit; background: var(--bg); color: var(--text); border: 0.5px solid var(--border2); border-radius: var(--radius); outline: none; }
+.login-error { font-size: 12px; color: var(--danger-text); min-height: 16px; margin-bottom: 6px; }
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
 .modal { background: var(--bg); border: 0.5px solid var(--border2); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; width: 100%; max-width: 320px; }
 .modal-title { font-size: 14px; font-weight: 500; margin-bottom: 6px; }
@@ -116,10 +120,24 @@ hr { border: none; border-top: 0.5px solid var(--border); margin: 1.25rem 0; }
 </style>
 </head>
 <body>
-<div class="card">
+<form class="card login" id="login" hidden>
+  <div class="app-header"><span class="app-title">☕ Saisie articles — connexion</span></div>
+  <div class="field">
+    <div class="lbl">E-mail</div>
+    <input type="email" id="login-email" autocomplete="username" required />
+  </div>
+  <div class="field">
+    <div class="lbl">Mot de passe</div>
+    <input type="password" id="login-password" autocomplete="current-password" required />
+  </div>
+  <div class="login-error" id="login-error" role="alert"></div>
+  <button class="add-btn" id="login-btn" type="submit">Se connecter</button>
+</form>
+<div class="card" id="app" hidden>
   <div class="app-header">
     <span class="app-title">☕ Café du Sport Business — Saisie articles</span>
     <span class="sync-badge" id="sync-badge"></span>
+    <button class="refresh-btn" id="logout-btn" type="button">Déconnexion</button>
   </div>
   <div class="dup-banner" id="dup-banner" role="status"></div>
   <div class="field url-wrap">
@@ -225,17 +243,76 @@ hr { border: none; border-top: 0.5px solid var(--border); margin: 1.25rem 0; }
 <script>
 const SB_URL = 'https://htufjjctlblfbmysyofx.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh0dWZqamN0bGJsZmJteXN5b2Z4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3NDI3ODgsImV4cCI6MjA5NDMxODc4OH0.hb3DJWap4MKG8rnkI1AsDmKqrAuubQEZKpYbDD4px2I';
-const HEADERS = { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+const HEADERS = { 'apikey': SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+// Seul ce compte peut utiliser l'outil. Le vrai contrôle est fait par la base (RLS).
+const OWNER_ID = '403d26a3-5f8e-475a-9057-6f7de3fe4060';
+const SESSION_KEY = 'cdsb-session';
+let memorySession = null;
+let refreshing = null;
+
+function readSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY)) || memorySession; } catch { return memorySession; }
+}
+function writeSession(session) {
+  memorySession = session;
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch { /* stockage indisponible : session limitée à cet onglet */ }
+}
+async function requestToken(grant, body) {
+  const r = await fetch(SB_URL + '/auth/v1/token?grant_type=' + grant, {
+    method: 'POST', headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const err = new Error('auth ' + r.status);
+    err.status = r.status;
+    throw err;
+  }
+  const data = await r.json();
+  if (!data.user || data.user.id !== OWNER_ID) {
+    const err = new Error('compte non autorisé');
+    err.status = 403;
+    throw err;
+  }
+  const session = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + data.expires_in * 1000,
+  };
+  writeSession(session);
+  return session;
+}
+async function accessToken() {
+  const session = readSession();
+  if (!session) { showLogin(); throw new Error('Connexion requise'); }
+  if (session.expires_at - Date.now() > 60000) return session.access_token;
+  if (!refreshing) {
+    refreshing = requestToken('refresh_token', { refresh_token: session.refresh_token })
+      .catch((e) => {
+        // Panne réseau ou serveur : on garde la session pour réessayer.
+        if (e.status >= 400 && e.status < 500 && e.status !== 429) { writeSession(null); showLogin(); }
+        throw e;
+      })
+      .finally(() => { refreshing = null; });
+  }
+  return (await refreshing).access_token;
+}
+async function authFetch(url, options) {
+  const token = await accessToken();
+  return fetch(url, { ...options, headers: { ...options.headers, 'Authorization': 'Bearer ' + token } });
+}
 const SB_BUCKET = 'pdfs';
 
 async function uploadPdfToSupabase(file, onProgress) {
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const path = Date.now() + '_' + safeName;
+  const token = await accessToken();
   await new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', SB_URL + '/storage/v1/object/' + SB_BUCKET + '/' + encodeURIComponent(path));
     xhr.setRequestHeader('apikey', SB_KEY);
-    xhr.setRequestHeader('Authorization', 'Bearer ' + SB_KEY);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
     xhr.setRequestHeader('Content-Type', 'application/pdf');
     xhr.setRequestHeader('x-upsert', 'false');
     if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round(e.loaded / e.total * 100)); };
@@ -263,7 +340,7 @@ async function sbGet() {
     '&is_published=eq.true' +
     '&saisie_visible=eq.true' +
     '&order=created_at.desc';
-  const r = await fetch(SB_URL + '/rest/v1/articles?' + qs, {
+  const r = await authFetch(SB_URL + '/rest/v1/articles?' + qs, {
     headers: { ...HEADERS, 'Range': '0-9999', 'Prefer': 'count=exact' },
   });
   if (!r.ok) throw new Error(await r.text());
@@ -278,7 +355,7 @@ async function sbGetToday() {
     '&is_published=eq.true' +
     '&created_at=gte.' + encodeURIComponent(since) +
     '&order=created_at.desc';
-  const r = await fetch(SB_URL + '/rest/v1/articles?' + qs, {
+  const r = await authFetch(SB_URL + '/rest/v1/articles?' + qs, {
     headers: { ...HEADERS, 'Range': '0-9999', 'Prefer': 'count=exact' },
   });
   if (!r.ok) throw new Error(await r.text());
@@ -289,7 +366,7 @@ async function sbGetToday() {
 async function sbRestoreTodaySaisieVisible() {
   const since = startOfTodayIso();
   const qs = 'is_published=eq.true&created_at=gte.' + encodeURIComponent(since);
-  const r = await fetch(SB_URL + '/rest/v1/articles?' + qs, {
+  const r = await authFetch(SB_URL + '/rest/v1/articles?' + qs, {
     method: 'PATCH',
     headers: HEADERS,
     body: JSON.stringify({ saisie_visible: true }),
@@ -300,7 +377,7 @@ async function sbRestoreTodaySaisieVisible() {
 /** Masque tous les articles visibles de la liste de saisie (partout), sans dépublier. */
 async function sbClearSaisieList() {
   const qs = 'saisie_visible=eq.true';
-  const r = await fetch(SB_URL + '/rest/v1/articles?' + qs, {
+  const r = await authFetch(SB_URL + '/rest/v1/articles?' + qs, {
     method: 'PATCH',
     headers: HEADERS,
     body: JSON.stringify({ saisie_visible: false }),
@@ -308,7 +385,7 @@ async function sbClearSaisieList() {
   if (!r.ok) throw new Error(await r.text());
 }
 async function sbInsert(row) {
-  const r = await fetch(SB_URL + '/rest/v1/articles', { method: 'POST', headers: HEADERS, body: JSON.stringify(row) });
+  const r = await authFetch(SB_URL + '/rest/v1/articles', { method: 'POST', headers: HEADERS, body: JSON.stringify(row) });
   if (!r.ok) {
     const text = await r.text();
     const err = new Error(text);
@@ -319,18 +396,18 @@ async function sbInsert(row) {
   return r.json();
 }
 async function sbUpdate(id, patch) {
-  const r = await fetch(SB_URL + '/rest/v1/articles?id=eq.' + encodeURIComponent(id), {
+  const r = await authFetch(SB_URL + '/rest/v1/articles?id=eq.' + encodeURIComponent(id), {
     method: 'PATCH', headers: HEADERS, body: JSON.stringify(patch),
   });
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
 async function sbDelete(id) {
-  const r = await fetch(SB_URL + '/rest/v1/articles?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: HEADERS });
+  const r = await authFetch(SB_URL + '/rest/v1/articles?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: HEADERS });
   if (!r.ok) throw new Error(await r.text());
 }
 async function sbCheckDuplicate(url) {
-  const r = await fetch(
+  const r = await authFetch(
     SB_URL + '/rest/v1/articles?url=eq.' + encodeURIComponent(url) +
     '&select=*',
     { headers: HEADERS }
@@ -493,8 +570,8 @@ function confirmModal({ title, sub, confirmLabel }) {
     overlay.className = 'modal-overlay';
     overlay.innerHTML =
       '<div class="modal">' +
-      '<p class="modal-title">' + title + '</p>' +
-      '<p class="modal-sub">' + sub + '</p>' +
+      '<p class="modal-title">' + escapeAttr(title) + '</p>' +
+      '<p class="modal-sub">' + escapeAttr(sub) + '</p>' +
       '<div class="modal-actions">' +
       '<button type="button" class="modal-cancel">Annuler</button>' +
       '<button type="button" class="modal-confirm">' + (confirmLabel || 'Confirmer') + '</button>' +
@@ -540,7 +617,7 @@ function showDupBanner(existing) {
     : 'Sans titre pour l\'instant.';
   dupBanner.innerHTML =
     '<strong>Article déjà en base (publié).</strong><br>' +
-    prev + '<br>' +
+    escapeAttr(prev) + '<br>' +
     'Modifie les champs puis clique <em>Mettre à jour</em>, ou ' +
     '<button type="button" id="dup-clear-fields" style="margin-top:8px;font-size:12px;padding:4px 10px;cursor:pointer;font-family:inherit;background:var(--bg);color:var(--text2);border:0.5px solid var(--border);border-radius:var(--radius);">Vider les champs</button>';
   dupBanner.classList.add('visible');
@@ -918,21 +995,21 @@ function renderList() {
     const ind = e.indicateur || '';
     const ctr = (ind.match(/CDI|CDD|Freelance|Alternance|Stage/) || [''])[0];
     const emj = ind.replace(/CDI|CDD|Freelance|Alternance|Stage/g, '').trim();
-    return '<div class="entry" data-id="' + e.id + '">' +
+    return '<div class="entry" data-id="' + escapeAttr(e.id) + '">' +
       '<div class="entry-badges">' +
-      (e.langue ? '<span class="badge">' + e.langue + '</span>' : '') +
-      (emj ? '<span class="badge">' + emj + '</span>' : '') +
+      (e.langue ? '<span class="badge">' + escapeAttr(e.langue) + '</span>' : '') +
+      (emj ? '<span class="badge">' + escapeAttr(emj) + '</span>' : '') +
       (ctr ? '<span class="badge ctr">' + ctr + '</span>' : '') +
-      (e.categorie ? '<span class="badge cat">' + e.categorie + '</span>' : '') +
+      (e.categorie ? '<span class="badge cat">' + escapeAttr(e.categorie) + '</span>' : '') +
       '</div>' +
       '<span class="entry-url" title="' + escapeAttr(e.title || e.url) + '">' + escapeAttr(domain) + '</span>' +
-      '<a href="' + escapeAttr(e.url) + '" target="_blank" rel="noopener" class="entry-link" aria-label="Ouvrir" title="Ouvrir">' +
+      '<a href="' + escapeAttr(/^https?:\/\//i.test(e.url || '') ? e.url : '#') + '" target="_blank" rel="noopener" class="entry-link" aria-label="Ouvrir" title="Ouvrir">' +
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>' +
       '</a>' +
-      '<button type="button" class="edit-btn" data-id="' + e.id + '" aria-label="Éditer" title="Éditer">' +
+      '<button type="button" class="edit-btn" data-id="' + escapeAttr(e.id) + '" aria-label="Éditer" title="Éditer">' +
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>' +
       '</button>' +
-      '<button type="button" class="del-btn" data-id="' + e.id + '" aria-label="Supprimer" title="Supprimer">' +
+      '<button type="button" class="del-btn" data-id="' + escapeAttr(e.id) + '" aria-label="Supprimer" title="Supprimer">' +
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>' +
       '</button></div>';
   }).join('');
@@ -970,16 +1047,62 @@ document.getElementById('copy-btn').addEventListener('click', () => {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');
 }
-syncColC();
-const params = new URLSearchParams(window.location.search);
-const prefilledUrl = params.get('url');
-if (prefilledUrl) {
-  const cleaned = cleanUrl(prefilledUrl);
-  urlInput.value = cleaned;
-  applyDetection(cleaned);
-  handleUrlChange();
+const loginForm = document.getElementById('login');
+const appCard = document.getElementById('app');
+const loginError = document.getElementById('login-error');
+let started = false;
+
+function showLogin() {
+  appCard.hidden = true;
+  loginForm.hidden = false;
 }
-loadEntries();
+function showApp() {
+  loginForm.hidden = true;
+  appCard.hidden = false;
+  if (started) { loadEntries(); return; }
+  started = true;
+  // Lien partagé depuis le téléphone (?url=…), conservé pendant la connexion.
+  const prefilledUrl = new URLSearchParams(window.location.search).get('url');
+  if (prefilledUrl) {
+    const cleaned = cleanUrl(prefilledUrl);
+    urlInput.value = cleaned;
+    applyDetection(cleaned);
+    handleUrlChange();
+  }
+  loadEntries();
+}
+loginForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const button = document.getElementById('login-btn');
+  const password = document.getElementById('login-password');
+  button.disabled = true;
+  loginError.textContent = '';
+  try {
+    await requestToken('password', { email: document.getElementById('login-email').value.trim(), password: password.value });
+    password.value = '';
+    showApp();
+  } catch (e) {
+    loginError.textContent = e.status === 403 ? 'Ce compte n\'a pas accès à l\'outil.'
+      : e.status >= 400 && e.status < 500 && e.status !== 429 ? 'E-mail ou mot de passe incorrect.'
+      : 'Connexion impossible pour le moment.';
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('logout-btn').addEventListener('click', async () => {
+  const session = readSession();
+  writeSession(null);
+  if (session) {
+    fetch(SB_URL + '/auth/v1/logout?scope=local', {
+      method: 'POST', headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + session.access_token },
+    }).catch(() => {});
+  }
+  location.reload();
+});
+
+syncColC();
+if (readSession()) showApp();
+else showLogin();
 </script>
 </body>
 </html>
