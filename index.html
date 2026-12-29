@@ -139,6 +139,11 @@ hr { border: none; border-top: 0.5px solid var(--border); margin: 1.25rem 0; }
     <div class="lbl">Titre de l'article</div>
     <input type="text" id="titre" placeholder="Saisir le titre (ex: post LinkedIn)..." autocomplete="off" />
   </div>
+  <div class="field" id="grp-city" style="display:none;">
+    <div class="lbl">Ville du poste (facultatif)</div>
+    <input type="text" id="location_city" placeholder="Ex : Annecy" autocomplete="off" />
+    <div class="field-help">À remplir si la fiche de l'employeur n'a pas de ville, ou si le poste est ailleurs. Sinon, laisser vide.</div>
+  </div>
   <div class="field" id="grp-description" style="display:none;">
     <div class="lbl">Description de l'offre (facultatif)</div>
     <textarea id="description" placeholder="Coller la description complète : missions, profil recherché, conditions…"></textarea>
@@ -513,6 +518,7 @@ let selEmoji = '', selContract = '', selCountry = '';
 let pendingDup = null;
 /** Description déjà en base pour l'article en cours d'édition (permet de l'effacer). */
 let loadedDescription = '';
+let loadedCity = '';
 const syncBadge = document.getElementById('sync-badge');
 const dupBanner = document.getElementById('dup-banner');
 const addBtnLabel = document.getElementById('add-btn-label');
@@ -595,6 +601,7 @@ function syncColC() {
   document.getElementById('langue').style.display = emploi ? 'none' : '';
   document.getElementById('grp-country').style.display = emploi ? 'flex' : 'none';
   document.getElementById('grp-description').style.display = emploi ? '' : 'none';
+  document.getElementById('grp-city').style.display = emploi ? '' : 'none';
   document.getElementById('btn-intl').classList.toggle('ac', document.getElementById('categorie').value === 'International');
 }
 function valueColC() { return isEmploi() ? selCountry : document.getElementById('langue').value; }
@@ -631,6 +638,8 @@ function resetForm() {
   document.getElementById('langue').value = '';
   document.getElementById('description').value = '';
   loadedDescription = '';
+  document.getElementById('location_city').value = '';
+  loadedCity = '';
   catSel.value = '';
   setEmoji(''); setContract(''); setCountry(''); syncColC();
   addBtn.disabled = true;
@@ -652,6 +661,10 @@ function buildPayload() {
   if (isEmploi() && (description || loadedDescription)) {
     payload.description = description || null;
   }
+  const city = document.getElementById('location_city').value.trim();
+  if (isEmploi() && (city || loadedCity)) {
+    payload.location_city = city || null;
+  }
   return payload;
 }
 
@@ -672,6 +685,8 @@ function fillFormFromArticle(article) {
   document.getElementById('image_url').value = article.image_url || '';
   loadedDescription = article.description || '';
   document.getElementById('description').value = loadedDescription;
+  loadedCity = article.location_city || '';
+  document.getElementById('location_city').value = loadedCity;
   if (article.categorie) catSel.value = article.categorie;
   syncColC();
   if (isEmploi()) {
@@ -716,6 +731,10 @@ async function handleUrlChange() {
       if (existing.description && !document.getElementById('description').value) {
         loadedDescription = existing.description;
         document.getElementById('description').value = existing.description;
+      }
+      if (existing.location_city && !document.getElementById('location_city').value) {
+        loadedCity = existing.location_city;
+        document.getElementById('location_city').value = existing.location_city;
       }
       if (existing.langue) {
         if (isEmploi()) setCountry(existing.langue);
